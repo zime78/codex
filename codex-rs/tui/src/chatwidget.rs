@@ -6985,7 +6985,11 @@ impl ChatWidget {
     ) -> Option<String> {
         let window = window?;
         let remaining = (100.0f64 - window.used_percent).clamp(0.0f64, 100.0f64);
-        Some(format!("{label} {remaining:.0}%"))
+        if let Some(resets_in) = window.reset_duration_from(Local::now()) {
+            Some(format!("{label} reset {resets_in} {remaining:.0}%"))
+        } else {
+            Some(format!("{label} {remaining:.0}%"))
+        }
     }
 
     fn status_line_reasoning_effort_label(effort: Option<ReasoningEffortConfig>) -> &'static str {

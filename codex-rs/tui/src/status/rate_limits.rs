@@ -66,6 +66,8 @@ pub(crate) struct RateLimitWindowDisplay {
     pub used_percent: f64,
     /// Human-readable local reset time.
     pub resets_at: Option<String>,
+    /// Local reset timestamp used for dynamic countdown display.
+    pub reset_at: Option<DateTime<Local>>,
     /// Window length in minutes when provided by the server.
     pub window_minutes: Option<i64>,
 }
@@ -76,13 +78,46 @@ impl RateLimitWindowDisplay {
             .resets_at
             .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))
             .map(|dt| dt.with_timezone(&Local));
-        let resets_at = resets_at_utc.map(|dt| format_reset_timestamp(dt, captured_at));
+        let resets_at = resets_at_utc
+            .as_ref()
+            .map(|dt| format_reset_timestamp(dt.clone(), captured_at));
 
         Self {
             used_percent: f64::from(window.used_percent),
             resets_at,
+            reset_at: resets_at_utc,
             window_minutes: window.window_duration_mins,
         }
+    }
+
+    pub(crate) fn reset_duration_from(&self, now: DateTime<Local>) -> Option<String> {
+        self.reset_at
+            .as_ref()
+            .map(|dt| format_reset_duration(dt.signed_duration_since(now)))
+    }
+}
+
+fn format_reset_duration(duration: ChronoDuration) -> String {
+    let total_seconds = duration.num_seconds().max(0);
+    let total_minutes = (total_seconds + 59) / 60;
+    let days = total_minutes / (24 * 60);
+    let hours = (total_minutes % (24 * 60)) / 60;
+    let minutes = total_minutes % 60;
+
+    if days > 0 {
+        if hours > 0 {
+            format!("{days}d{hours}h")
+        } else {
+            format!("{days}d")
+        }
+    } else if hours > 0 {
+        if minutes > 0 {
+            format!("{hours}h{minutes}m")
+        } else {
+            format!("{hours}h")
+        }
+    } else {
+        format!("{minutes}m")
     }
 }
 
@@ -351,6 +386,8 @@ mod tests {
     use super::RateLimitWindowDisplay;
     use super::StatusRateLimitData;
     use super::compose_rate_limit_data_many;
+    use super::format_reset_duration;
+    use chrono::Duration as ChronoDuration;
     use chrono::Local;
     use pretty_assertions::assert_eq;
 
@@ -358,8 +395,21 @@ mod tests {
         RateLimitWindowDisplay {
             used_percent,
             resets_at: Some("soon".to_string()),
+            reset_at: None,
             window_minutes: Some(300),
         }
+    }
+
+    #[test]
+    fn reset_duration_uses_compact_countdown_labels() {
+        assert_eq!(format_reset_duration(ChronoDuration::seconds(1)), "1m");
+        assert_eq!(format_reset_duration(ChronoDuration::minutes(61)), "1h1m");
+        assert_eq!(format_reset_duration(ChronoDuration::days(2)), "2d");
+        assert_eq!(
+            format_reset_duration(ChronoDuration::days(2) + ChronoDuration::hours(3)),
+            "2d3h"
+        );
+        assert_eq!(format_reset_duration(ChronoDuration::seconds(-1)), "0m");
     }
 
     #[test]
@@ -415,11 +465,13 @@ mod tests {
             primary: Some(RateLimitWindowDisplay {
                 used_percent: 20.0,
                 resets_at: Some("soon".to_string()),
+                reset_at: None,
                 window_minutes: Some(60),
             }),
             secondary: Some(RateLimitWindowDisplay {
                 used_percent: 40.0,
                 resets_at: Some("later".to_string()),
+                reset_at: None,
                 window_minutes: None,
             }),
             credits: None,
